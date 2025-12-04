@@ -1,0 +1,264 @@
+openapi: 3.0.3
+info:
+  title: OCSP Responder - API
+  description: |
+    API du répondeur OCSP (Online Certificate Status Protocol) pour PKI SOA.
+    
+    Implémentation simplifiée du protocole OCSP (RFC 6960) :
+    - Vérification en temps réel du statut des certificats
+    - Plus rapide que le téléchargement de CRL
+    - Réponses signées (good, revoked, unknown)
+    - Statistiques d'utilisation
+  version: 1.0.0
+
+servers:
+  - url: http://localhost:5004
+    description: Serveur de développement local
+  - url: http://ocsp:5004
+    description: Serveur Docker (réseau interne)
+
+tags:
+  - name: health
+    description: État du service
+  - name: ocsp
+    description: Vérification OCSP
+  - name: stats
+    description: Statistiques
+
+paths:
+  /health:
+    get:
+      tags:
+        - health
+      summary: État du service OCSP
+      responses:
+        '200':
+          description: Service opérationnel
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: "running"
+                  service:
+                    type: string
+                    example: "OCSP Responder"
+                  crl_connection:
+                    type: string
+                    enum: [connected, disconnected]
+                    example: "connected"
+                  statistics:
+                    type: object
+                    properties:
+                      requests_total:
+                        type: integer
+                      requests_good:
+                        type: integer
+                      requests_revoked:
+                        type: integer
+                      requests_unknown:
+                        type: integer
+
+  /ocsp:
+    post:
+      tags:
+        - ocsp
+      summary: Requête OCSP
+      description: |
+        Vérifie le statut d'un certificat via OCSP.
+        
+        Réponses possibles :
+        - **good** : Certificat valide et non révoqué
+        - **revoked** : Certificat révoqué (avec motif et date)
+        - **unknown** : Certificat inconnu
+      operationId: ocspRequest
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OCSPRequest'
+            examples:
+              check_certificate:
+                value:
+                  serial_number: "123456789"
+      responses:
+        '200':
+          description: Réponse OCSP
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OCSPResponse'
+              examples:
+                good:
+                  summary: Certificat valide
+                  value:
+                    response_status: "successful"
+                    cert_status: "good"
+                    serial_number: "123456789"
+                    this_update: "2025-12-03T17:30:00+00:00"
+                    next_update: "2025-12-04T17:30:00+00:00"
+                revoked:
+                  summary: Certificat révoqué
+                  value:
+                    response_status: "successful"
+                    cert_status: "revoked"
+                    serial_number: "987654321"
+                    revocation_time: "2025-12-03T15:30:00+00:00"
+                    revocation_reason: "key_compromise"
+                    this_update: "2025-12-03T17:30:00+00:00"
+                unknown:
+                  summary: Certificat inconnu
+                  value:
+                    response_status: "successful"
+                    cert_status: "unknown"
+                    serial_number: "111111111"
+        '400':
+          description: Requête invalide
+        '503':
+          description: Service CRL indisponible
+
+  /check/{serial_number}:
+    get:
+      tags:
+        - ocsp
+      summary: Vérification simple par GET
+      description: Alternative simplifiée à la requête OCSP POST
+      operationId: checkCertificate
+      parameters:
+        - name: serial_number
+          in: path
+          required: true
+          schema:
+            type: string
+          example: "123456789"
+      responses:
+        '200':
+          description: Statut du certificat
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  serial_number:
+                    type: string
+                  status:
+                    type: string
+                    enum: [good, revoked, unknown]
+                  checked_at:
+                    type: string
+                    format: date-time
+                  revocation_reason:
+                    type: string
+                  revocation_time:
+                    type: string
+                    format: date-time
+
+  /stats:
+    get:
+      tags:
+        - stats
+      summary: Statistiques OCSP
+      description: Retourne les statistiques d'utilisation du service
+      operationId: getStatistics
+      responses:
+        '200':
+          description: Statistiques détaillées
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Statistics'
+
+components:
+  schemas:
+    OCSPRequest:
+      type: object
+      required:
+        - serial_number
+      properties:
+        serial_number:
+          type: string
+          description: Numéro de série du certificat à vérifier
+          example: "123456789"
+
+    OCSPResponse:
+      type: object
+      required:
+        - response_status
+        - cert_status
+        - serial_number
+      properties:
+        response_status:
+          type: string
+          enum:
+            - successful
+            - malformedRequest
+            - internalError
+            - tryLater
+            - sigRequired
+            - unauthorized
+          description: Statut de la réponse OCSP
+          example: "successful"
+        cert_status:
+          type: string
+          enum: [good, revoked, unknown]
+          description: Statut du certificat
+          example: "good"
+        serial_number:
+          type: string
+          example: "123456789"
+        this_update:
+          type: string
+          format: date-time
+          description: Date/heure de cette réponse
+        next_update:
+          type: string
+          format: date-time
+          description: Date/heure de la prochaine mise à jour
+        revocation_time:
+          type: string
+          format: date-time
+          description: Date de révocation (si cert_status=revoked)
+        revocation_reason:
+          type: string
+          description: Motif de révocation (si cert_status=revoked)
+          enum:
+            - unspecified
+            - key_compromise
+            - ca_compromise
+            - affiliation_changed
+            - superseded
+            - cessation_of_operation
+            - certificate_hold
+            - remove_from_crl
+            - privilege_withdrawn
+
+    Statistics:
+      type: object
+      properties:
+        total_requests:
+          type: integer
+          description: Nombre total de requêtes traitées
+          example: 150
+        good_responses:
+          type: integer
+          description: Certificats valides
+          example: 120
+        revoked_responses:
+          type: integer
+          description: Certificats révoqués
+          example: 25
+        unknown_responses:
+          type: integer
+          description: Certificats inconnus
+          example: 5
+        uptime_seconds:
+          type: integer
+          description: Temps de fonctionnement en secondes
+        cache_hit_rate:
+          type: number
+          format: float
+          description: Taux de succès du cache (0.0 - 1.0)
+          example: 0.85

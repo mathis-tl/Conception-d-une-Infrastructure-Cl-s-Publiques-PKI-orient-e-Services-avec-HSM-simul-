@@ -1,0 +1,262 @@
+openapi: 3.0.3
+info:
+  title: HSM Simulé - API
+  description: |
+    API du module de sécurité matériel (HSM) simulé pour le projet PKI SOA.
+    
+    Ce service fournit :
+    - Génération et stockage sécurisé de clés RSA
+    - Opérations de signature cryptographique
+    - Isolation complète de la clé privée
+    
+    **Sécurité :** Les endpoints de signature nécessitent une clé API valide.
+  version: 1.0.0
+  contact:
+    name: PKI SOA Project
+    email: support@pki-soa.example.com
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+
+servers:
+  - url: http://localhost:5000
+    description: Serveur de développement local
+  - url: http://hsm:5000
+    description: Serveur Docker (réseau interne)
+
+tags:
+  - name: health
+    description: Vérification de l'état du service
+  - name: keys
+    description: Gestion des clés cryptographiques
+  - name: crypto
+    description: Opérations cryptographiques
+
+paths:
+  /health:
+    get:
+      tags:
+        - health
+      summary: Vérifier l'état du service HSM
+      description: Retourne l'état de santé du service et si les clés sont initialisées
+      operationId: getHealth
+      responses:
+        '200':
+          description: Service opérationnel
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+              examples:
+                healthy:
+                  value:
+                    status: "running"
+                    service: "HSM Simulé"
+                    keys_initialized: true
+
+  /public-key:
+    get:
+      tags:
+        - keys
+      summary: Récupérer la clé publique
+      description: |
+        Retourne la clé publique RSA au format PEM.
+        Cette clé peut être utilisée pour :
+        - Vérifier les signatures produites par le HSM
+        - Construire des certificats X.509
+      operationId: getPublicKey
+      responses:
+        '200':
+          description: Clé publique retournée avec succès
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicKeyResponse'
+              examples:
+                success:
+                  value:
+                    public_key: "-----BEGIN PUBLIC KEY-----\nMIIBIjANBg...\n-----END PUBLIC KEY-----\n"
+                    algorithm: "RSA"
+                    key_size: 2048
+                    format: "PEM"
+        '500':
+          description: Erreur serveur
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /sign:
+    post:
+      tags:
+        - crypto
+      summary: Signer des données
+      description: |
+        Signe des données avec la clé privée du HSM en utilisant RSA-PSS + SHA-256.
+        
+        **Sécurité :** Nécessite une clé API valide dans le header `X-API-Key`.
+        
+        Les données doivent être encodées en Base64.
+      operationId: signData
+      security:
+        - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SignRequest'
+            examples:
+              certificate_signing:
+                summary: Signature d'un certificat
+                value:
+                  data: "SGVsbG8gV29ybGQh"
+      responses:
+        '200':
+          description: Signature générée avec succès
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SignResponse'
+              examples:
+                success:
+                  value:
+                    signature: "kF7vK9Xm..."
+                    algorithm: "RSA-PSS"
+                    hash_algorithm: "SHA-256"
+        '400':
+          description: Données manquantes ou invalides
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                missing_data:
+                  value:
+                    error: "Le champ 'data' est requis"
+        '401':
+          description: Clé API manquante ou invalide
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                unauthorized:
+                  value:
+                    error: "Clé API invalide"
+        '500':
+          description: Erreur lors de la signature
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: |
+        Clé API pour authentifier les requêtes sensibles.
+        
+        Par défaut : `SECRET_HSM_KEY_POUR_CA`
+        
+        ⚠️ À changer en production !
+
+  schemas:
+    HealthResponse:
+      type: object
+      required:
+        - status
+        - service
+        - keys_initialized
+      properties:
+        status:
+          type: string
+          enum: [running, degraded, down]
+          description: État du service
+          example: "running"
+        service:
+          type: string
+          description: Nom du service
+          example: "HSM Simulé"
+        keys_initialized:
+          type: boolean
+          description: Indique si les clés RSA sont générées
+          example: true
+
+    PublicKeyResponse:
+      type: object
+      required:
+        - public_key
+        - algorithm
+        - key_size
+        - format
+      properties:
+        public_key:
+          type: string
+          description: Clé publique au format PEM
+          example: "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A...\n-----END PUBLIC KEY-----\n"
+        algorithm:
+          type: string
+          enum: [RSA]
+          description: Algorithme cryptographique
+          example: "RSA"
+        key_size:
+          type: integer
+          description: Taille de la clé en bits
+          example: 2048
+        format:
+          type: string
+          enum: [PEM, DER]
+          description: Format d'encodage
+          example: "PEM"
+
+    SignRequest:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          type: string
+          format: byte
+          description: Données à signer, encodées en Base64
+          example: "SGVsbG8gV29ybGQh"
+
+    SignResponse:
+      type: object
+      required:
+        - signature
+        - algorithm
+        - hash_algorithm
+      properties:
+        signature:
+          type: string
+          format: byte
+          description: Signature générée, encodée en Base64
+          example: "kF7vK9XmP2..."
+        algorithm:
+          type: string
+          enum: [RSA-PSS]
+          description: Algorithme de signature
+          example: "RSA-PSS"
+        hash_algorithm:
+          type: string
+          enum: [SHA-256]
+          description: Fonction de hachage utilisée
+          example: "SHA-256"
+
+    ErrorResponse:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: string
+          description: Message d'erreur
+          example: "Clé API invalide"
+        details:
+          type: string
+          description: Détails supplémentaires sur l'erreur
+          example: "Le header X-API-Key est manquant"

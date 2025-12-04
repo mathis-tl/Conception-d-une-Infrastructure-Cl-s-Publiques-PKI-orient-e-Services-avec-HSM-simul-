@@ -1,0 +1,290 @@
+openapi: 3.0.3
+info:
+  title: Intermediate CA - API
+  description: |
+    API de l'autorité de certification intermédiaire pour le projet PKI SOA.
+    
+    Ce service émet des certificats X.509 pour les utilisateurs finaux :
+    - Validation des demandes de certificats
+    - Construction de certificats X.509 avec extensions appropriées
+    - Signature via le HSM
+    - Gestion du registre des certificats émis
+  version: 1.0.0
+
+servers:
+  - url: http://localhost:5001
+    description: Serveur de développement local
+  - url: http://intermediateca:5001
+    description: Serveur Docker (réseau interne)
+
+tags:
+  - name: health
+    description: État du service
+  - name: certificates
+    description: Émission et gestion des certificats
+  - name: info
+    description: Informations sur la CA
+
+paths:
+  /health:
+    get:
+      tags:
+        - health
+      summary: État de l'Intermediate CA
+      responses:
+        '200':
+          description: Service opérationnel
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: "running"
+                  service:
+                    type: string
+                    example: "Intermediate CA"
+                  ca_initialized:
+                    type: boolean
+                    example: true
+                  hsm_connection:
+                    type: string
+                    example: "connected"
+                  certificates_issued:
+                    type: integer
+                    example: 5
+
+  /ca-info:
+    get:
+      tags:
+        - info
+      summary: Informations sur la CA intermédiaire
+      responses:
+        '200':
+          description: Informations détaillées
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ca_subject:
+                    $ref: '#/components/schemas/SubjectInfo'
+                  hsm_connected:
+                    type: boolean
+                    example: true
+                  total_certificates_issued:
+                    type: integer
+                    example: 5
+                  status:
+                    type: string
+                    example: "operational"
+
+  /issue-cert:
+    post:
+      tags:
+        - certificates
+      summary: Émettre un certificat X.509
+      description: |
+        Émet un nouveau certificat X.509 pour un utilisateur final.
+        
+        Le certificat généré inclut :
+        - Subject Distinguished Name (DN) personnalisé
+        - Validité de 1 an par défaut
+        - Extensions X.509 :
+          - Basic Constraints: CA=FALSE
+          - Key Usage: digitalSignature, keyEncipherment
+          - Subject Key Identifier (SKI)
+          - Authority Key Identifier (AKI)
+        
+        La signature est effectuée par le HSM.
+      operationId: issueCertificate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CertificateRequest'
+            examples:
+              user_certificate:
+                summary: Certificat utilisateur
+                value:
+                  subject:
+                    country: "FR"
+                    state: "Ile-de-France"
+                    locality: "Paris"
+                    organization: "Example Corp"
+                    organizational_unit: "Engineering"
+                    common_name: "alice@example.com"
+                  public_key_pem: "-----BEGIN PUBLIC KEY-----\nMIIBIjAN...\n-----END PUBLIC KEY-----\n"
+                  validity_days: 365
+      responses:
+        '200':
+          description: Certificat émis avec succès
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CertificateResponse'
+        '400':
+          description: Requête invalide
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Erreur serveur
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /certificates:
+    get:
+      tags:
+        - certificates
+      summary: Lister tous les certificats émis
+      description: Retourne la liste complète des certificats émis par cette CA
+      operationId: listCertificates
+      parameters:
+        - name: limit
+          in: query
+          description: Nombre maximum de résultats
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: offset
+          in: query
+          description: Offset pour la pagination
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: Liste des certificats
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total:
+                    type: integer
+                    example: 5
+                  limit:
+                    type: integer
+                    example: 50
+                  offset:
+                    type: integer
+                    example: 0
+                  certificates:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CertificateListItem'
+
+components:
+  schemas:
+    SubjectInfo:
+      type: object
+      required:
+        - common_name
+      properties:
+        country:
+          type: string
+          pattern: '^[A-Z]{2}$'
+          example: "FR"
+        state:
+          type: string
+          example: "Ile-de-France"
+        locality:
+          type: string
+          example: "Paris"
+        organization:
+          type: string
+          example: "Example Corp"
+        organizational_unit:
+          type: string
+          example: "Engineering"
+        common_name:
+          type: string
+          example: "alice@example.com"
+
+    CertificateRequest:
+      type: object
+      required:
+        - subject
+        - public_key_pem
+      properties:
+        subject:
+          $ref: '#/components/schemas/SubjectInfo'
+        public_key_pem:
+          type: string
+          description: Clé publique du demandeur au format PEM
+          example: "-----BEGIN PUBLIC KEY-----\nMIIBIjANBg...\n-----END PUBLIC KEY-----\n"
+        validity_days:
+          type: integer
+          minimum: 1
+          maximum: 825
+          default: 365
+          description: Durée de validité en jours (max 825 jours / ~2 ans)
+
+    CertificateResponse:
+      type: object
+      required:
+        - certificate
+        - serial_number
+        - subject
+        - not_before
+        - not_after
+      properties:
+        certificate:
+          type: string
+          description: Certificat X.509 au format PEM
+        serial_number:
+          type: string
+          description: Numéro de série unique
+        subject:
+          $ref: '#/components/schemas/SubjectInfo'
+        not_before:
+          type: string
+          format: date-time
+        not_after:
+          type: string
+          format: date-time
+        fingerprint_sha256:
+          type: string
+          example: "a1:b2:c3:d4:e5:f6..."
+
+    CertificateListItem:
+      type: object
+      properties:
+        serial_number:
+          type: string
+        common_name:
+          type: string
+        organization:
+          type: string
+        issued_at:
+          type: string
+          format: date-time
+        not_before:
+          type: string
+          format: date-time
+        not_after:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [valid, expired, revoked]
+          example: "valid"
+
+    ErrorResponse:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: string
+        details:
+          type: string

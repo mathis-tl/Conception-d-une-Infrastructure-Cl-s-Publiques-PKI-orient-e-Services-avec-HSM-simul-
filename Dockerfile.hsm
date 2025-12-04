@@ -1,0 +1,47 @@
+# Dockerfile pour HSM Service
+FROM python:3.11-slim
+
+# Métadonnées
+LABEL maintainer="PKI SOA Project"
+LABEL description="Hardware Security Module (HSM) Simulator"
+LABEL version="1.0"
+
+# Répertoire de travail
+WORKDIR /app
+
+# Installation des dépendances système (si nécessaire pour cryptography)
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+    gcc \
+    libssl-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copie du fichier requirements.txt
+COPY requirements.txt .
+
+# Installation des dépendances Python
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Copie du code source
+COPY hsm_service.py .
+COPY logging_config.py .
+
+# Création du répertoire logs
+RUN mkdir -p /app/logs
+
+# Variables d'environnement
+ENV FLASK_APP=hsm_service.py
+ENV FLASK_ENV=production
+ENV HSM_PORT=5000
+ENV API_KEY=${API_KEY:-SECRET_HSM_KEY_POUR_CA}
+ENV LOG_LEVEL=${LOG_LEVEL:-INFO}
+
+# Exposition du port
+EXPOSE 5000
+
+# Healthcheck
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD python -c "import requests; requests.get('http://localhost:5000/health')" || exit 1
+
+# Lancement du service
+CMD ["python", "-u", "hsm_service.py"]

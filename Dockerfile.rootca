@@ -1,0 +1,51 @@
+# Dockerfile pour Root CA Service
+FROM python:3.11-slim
+
+# Métadonnées
+LABEL maintainer="PKI SOA Project"
+LABEL description="Root Certificate Authority"
+LABEL version="1.0"
+
+# Répertoire de travail
+WORKDIR /app
+
+# Installation des dépendances système
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+    gcc \
+    libssl-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copie du fichier requirements.txt
+COPY requirements.txt .
+
+# Installation des dépendances Python
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Copie du code source
+COPY root_ca.py .
+COPY logging_config.py .
+
+# Variables d'environnement
+ENV FLASK_APP=root_ca.py
+ENV FLASK_ENV=production
+ENV ROOT_CA_PORT=5002
+ENV HSM_URL=http://hsm:5000
+ENV API_KEY=${API_KEY:-SECRET_HSM_KEY_POUR_CA}
+ENV LOG_LEVEL=${LOG_LEVEL:-INFO}
+
+# Création des répertoires
+RUN mkdir -p /app/certs /app/logs
+
+# Volume pour la persistance
+VOLUME ["/app/certs"]
+
+# Exposition du port
+EXPOSE 5002
+
+# Healthcheck
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD python -c "import requests; requests.get('http://localhost:5002/health')" || exit 1
+
+# Lancement du service
+CMD ["python", "-u", "root_ca.py"]

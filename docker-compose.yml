@@ -1,0 +1,222 @@
+version: '3.8'
+
+# Réseau privé pour les services PKI
+networks:
+  pki_network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
+
+# Volumes pour la persistance des données
+volumes:
+  hsm_data:
+    driver: local
+  rootca_certs:
+    driver: local
+  intermediateca_certs:
+    driver: local
+  crl_data:
+    driver: local
+  ocsp_data:
+    driver: local
+  pki_logs:
+    driver: local
+
+services:
+  # ============================================
+  # HSM Service (Port 5000)
+  # ============================================
+  hsm:
+    build:
+      context: .
+      dockerfile: Dockerfile.hsm
+    container_name: pki_hsm
+    hostname: hsm
+    restart: unless-stopped
+    environment:
+      - FLASK_ENV=production
+      - HSM_PORT=5000
+      - API_KEY=${API_KEY:-SECRET_HSM_KEY_POUR_CA}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    ports:
+      - "5000:5000"
+    networks:
+      pki_network:
+        ipv4_address: 172.28.0.10
+    volumes:
+      - hsm_data:/app/data
+      - pki_logs:/app/logs
+    healthcheck:
+      test: ["CMD", "python", "-c", "import requests; requests.get('http://localhost:5000/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ============================================
+  # Root CA Service (Port 5002)
+  # ============================================
+  rootca:
+    build:
+      context: .
+      dockerfile: Dockerfile.rootca
+    container_name: pki_rootca
+    hostname: rootca
+    restart: unless-stopped
+    environment:
+      - FLASK_ENV=production
+      - ROOT_CA_PORT=5002
+      - HSM_URL=http://hsm:5000
+      - API_KEY=${API_KEY:-SECRET_HSM_KEY_POUR_CA}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    ports:
+      - "5002:5002"
+    networks:
+      pki_network:
+        ipv4_address: 172.28.0.12
+    volumes:
+      - rootca_certs:/app/certs
+      - pki_logs:/app/logs
+    depends_on:
+      hsm:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import requests; requests.get('http://localhost:5002/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ============================================
+  # Intermediate CA Service (Port 5001)
+  # ============================================
+  intermediateca:
+    build:
+      context: .
+      dockerfile: Dockerfile.intermediateca
+    container_name: pki_intermediateca
+    hostname: intermediateca
+    restart: unless-stopped
+    environment:
+      - FLASK_ENV=production
+      - INTERMEDIATE_CA_PORT=5001
+      - HSM_URL=http://hsm:5000
+      - ROOT_CA_URL=http://rootca:5002
+      - API_KEY=${API_KEY:-SECRET_HSM_KEY_POUR_CA}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    ports:
+      - "5001:5001"
+    networks:
+      pki_network:
+        ipv4_address: 172.28.0.11
+    volumes:
+      - intermediateca_certs:/app/certs
+      - pki_logs:/app/logs
+    depends_on:
+      hsm:
+        condition: service_healthy
+      rootca:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import requests; requests.get('http://localhost:5001/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ============================================
+  # CRL Service (Port 5003)
+  # ============================================
+  crl:
+    build:
+      context: .
+      dockerfile: Dockerfile.crl
+    container_name: pki_crl
+    hostname: crl
+    restart: unless-stopped
+    environment:
+      - FLASK_ENV=production
+      - CRL_PORT=5003
+      - HSM_URL=http://hsm:5000
+      - ROOT_CA_URL=http://rootca:5002
+      - API_KEY=${API_KEY:-SECRET_HSM_KEY_POUR_CA}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    ports:
+      - "5003:5003"
+    networks:
+      pki_network:
+        ipv4_address: 172.28.0.13
+    volumes:
+      - crl_data:/app/crls
+      - pki_logs:/app/logs
+    depends_on:
+      hsm:
+        condition: service_healthy
+      rootca:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import requests; requests.get('http://localhost:5003/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ============================================
+  # OCSP Service (Port 5004)
+  # ============================================
+  ocsp:
+    build:
+      context: .
+      dockerfile: Dockerfile.ocsp
+    container_name: pki_ocsp
+    hostname: ocsp
+    restart: unless-stopped
+    environment:
+      - FLASK_ENV=production
+      - OCSP_PORT=5004
+      - CRL_URL=http://crl:5003
+      - API_KEY=${API_KEY:-SECRET_HSM_KEY_POUR_CA}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    ports:
+      - "5004:5004"
+    networks:
+      pki_network:
+        ipv4_address: 172.28.0.14
+    volumes:
+      - ocsp_data:/app/data
+      - pki_logs:/app/logs
+    depends_on:
+      crl:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import requests; requests.get('http://localhost:5004/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"

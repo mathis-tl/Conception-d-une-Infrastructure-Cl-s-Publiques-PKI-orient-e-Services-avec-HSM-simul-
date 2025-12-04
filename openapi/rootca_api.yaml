@@ -1,0 +1,267 @@
+openapi: 3.0.3
+info:
+  title: Root CA - API
+  description: |
+    API de l'autorité de certification racine (Root CA) pour le projet PKI SOA.
+    
+    Ce service fournit :
+    - Génération de certificat racine auto-signé
+    - Signature de certificats pour CA intermédiaires
+    - Distribution du certificat racine pour la chaîne de confiance
+    
+    **Note :** La Root CA utilise le HSM pour toutes les opérations de signature.
+  version: 1.0.0
+  contact:
+    name: PKI SOA Project
+  license:
+    name: MIT
+
+servers:
+  - url: http://localhost:5002
+    description: Serveur de développement local
+  - url: http://rootca:5002
+    description: Serveur Docker (réseau interne)
+
+tags:
+  - name: health
+    description: Vérification de l'état du service
+  - name: certificates
+    description: Gestion des certificats
+  - name: signing
+    description: Signature de certificats intermédiaires
+
+paths:
+  /health:
+    get:
+      tags:
+        - health
+      summary: Vérifier l'état de la Root CA
+      operationId: getHealth
+      responses:
+        '200':
+          description: Service opérationnel
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: "running"
+                  service:
+                    type: string
+                    example: "Root CA"
+                  root_cert_generated:
+                    type: boolean
+                    example: true
+                  hsm_connection:
+                    type: string
+                    enum: [connected, disconnected]
+                    example: "connected"
+                  intermediates_signed:
+                    type: integer
+                    description: Nombre de CA intermédiaires signées
+                    example: 0
+
+  /root-certificate:
+    get:
+      tags:
+        - certificates
+      summary: Récupérer le certificat racine
+      description: |
+        Retourne le certificat X.509 racine auto-signé.
+        
+        Ce certificat doit être installé comme ancre de confiance
+        dans les navigateurs et systèmes clients.
+      operationId: getRootCertificate
+      responses:
+        '200':
+          description: Certificat racine retourné
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CertificateResponse'
+        '500':
+          description: Erreur lors de la récupération
+
+  /info:
+    get:
+      tags:
+        - certificates
+      summary: Informations sur la Root CA
+      operationId: getInfo
+      responses:
+        '200':
+          description: Informations détaillées
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ca_type:
+                    type: string
+                    example: "Root CA"
+                  status:
+                    type: string
+                    example: "operational"
+                  certificate_generated:
+                    type: boolean
+                    example: true
+                  intermediates_signed:
+                    type: integer
+                    example: 0
+                  validity_years:
+                    type: integer
+                    example: 20
+
+  /sign-intermediate:
+    post:
+      tags:
+        - signing
+      summary: Signer un certificat de CA intermédiaire
+      description: |
+        Signe un CSR (Certificate Signing Request) pour créer
+        un certificat de CA intermédiaire.
+        
+        Le certificat généré aura :
+        - Validité de 10 ans
+        - Basic Constraints: CA=TRUE, pathLength=0
+        - Key Usage: keyCertSign, cRLSign
+      operationId: signIntermediate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - subject
+                - public_key_pem
+              properties:
+                subject:
+                  $ref: '#/components/schemas/SubjectInfo'
+                public_key_pem:
+                  type: string
+                  description: Clé publique au format PEM
+                  example: "-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----\n"
+      responses:
+        '200':
+          description: Certificat intermédiaire créé et signé
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CertificateResponse'
+        '400':
+          description: Données manquantes ou invalides
+        '500':
+          description: Erreur lors de la signature
+
+  /intermediates:
+    get:
+      tags:
+        - certificates
+      summary: Lister les CA intermédiaires signées
+      operationId: listIntermediates
+      responses:
+        '200':
+          description: Liste des CA intermédiaires
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  count:
+                    type: integer
+                    example: 1
+                  intermediates:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CertificateInfo'
+
+components:
+  schemas:
+    SubjectInfo:
+      type: object
+      required:
+        - common_name
+      properties:
+        country:
+          type: string
+          minLength: 2
+          maxLength: 2
+          description: Code pays ISO 3166-1 alpha-2
+          example: "FR"
+        state:
+          type: string
+          description: État ou province
+          example: "Ile-de-France"
+        locality:
+          type: string
+          description: Ville
+          example: "Paris"
+        organization:
+          type: string
+          description: Organisation
+          example: "PKI SOA Project"
+        organizational_unit:
+          type: string
+          description: Unité organisationnelle
+          example: "Intermediate CA"
+        common_name:
+          type: string
+          description: Nom commun (CN)
+          example: "Intermediate CA"
+
+    CertificateResponse:
+      type: object
+      required:
+        - certificate
+        - serial_number
+        - subject
+        - not_before
+        - not_after
+      properties:
+        certificate:
+          type: string
+          description: Certificat X.509 au format PEM
+          example: "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n"
+        serial_number:
+          type: string
+          description: Numéro de série du certificat
+          example: "123456789012345"
+        subject:
+          $ref: '#/components/schemas/SubjectInfo'
+        not_before:
+          type: string
+          format: date-time
+          description: Date de début de validité
+          example: "2025-12-03T17:13:58"
+        not_after:
+          type: string
+          format: date-time
+          description: Date de fin de validité
+          example: "2045-11-28T17:13:58"
+        fingerprint_sha256:
+          type: string
+          description: Empreinte SHA-256 du certificat
+          example: "cd:7d:6a:e8:8a:19:6d:0f:de:7a:00:68:af:bb:fc:92"
+
+    CertificateInfo:
+      type: object
+      properties:
+        serial_number:
+          type: string
+          example: "123456789012345"
+        common_name:
+          type: string
+          example: "Intermediate CA"
+        issued_at:
+          type: string
+          format: date-time
+          example: "2025-12-03T17:13:58+00:00"
+        not_before:
+          type: string
+          format: date-time
+        not_after:
+          type: string
+          format: date-time

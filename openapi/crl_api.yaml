@@ -1,0 +1,306 @@
+openapi: 3.0.3
+info:
+  title: CRL Service - API
+  description: |
+    API du service de liste de révocation de certificats (CRL) pour PKI SOA.
+    
+    Ce service permet de :
+    - Révoquer des certificats avec motif
+    - Générer des CRL signées (RFC 5280)
+    - Vérifier le statut de révocation
+    - Télécharger les CRL au format PEM ou DER
+  version: 1.0.0
+
+servers:
+  - url: http://localhost:5003
+    description: Serveur de développement local
+  - url: http://crl:5003
+    description: Serveur Docker (réseau interne)
+
+tags:
+  - name: health
+    description: État du service
+  - name: revocation
+    description: Révocation de certificats
+  - name: crl
+    description: Gestion des CRL
+  - name: verification
+    description: Vérification de statut
+
+paths:
+  /health:
+    get:
+      tags:
+        - health
+      summary: État du service CRL
+      responses:
+        '200':
+          description: Service opérationnel
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: "running"
+                  service:
+                    type: string
+                    example: "CRL Service"
+                  crl_generated:
+                    type: boolean
+                    example: true
+                  revoked_count:
+                    type: integer
+                    example: 3
+                  last_update:
+                    type: string
+                    format: date-time
+
+  /revoke:
+    post:
+      tags:
+        - revocation
+      summary: Révoquer un certificat
+      description: |
+        Ajoute un certificat à la liste de révocation.
+        
+        Motifs de révocation conformes RFC 5280 :
+        - unspecified
+        - key_compromise
+        - ca_compromise
+        - affiliation_changed
+        - superseded
+        - cessation_of_operation
+        - certificate_hold
+        - remove_from_crl
+        - privilege_withdrawn
+      operationId: revokeCertificate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RevocationRequest'
+            examples:
+              key_compromise:
+                summary: Clé compromise
+                value:
+                  serial_number: "123456789"
+                  reason: "key_compromise"
+                  common_name: "alice@example.com"
+      responses:
+        '200':
+          description: Certificat révoqué avec succès
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Certificat révoqué avec succès"
+                  serial_number:
+                    type: string
+                    example: "123456789"
+                  reason:
+                    type: string
+                    example: "key_compromise"
+                  revocation_date:
+                    type: string
+                    format: date-time
+                  crl_updated:
+                    type: boolean
+                    example: true
+        '400':
+          description: Requête invalide
+        '500':
+          description: Erreur serveur
+
+  /crl:
+    get:
+      tags:
+        - crl
+      summary: Télécharger la CRL actuelle
+      description: Retourne la Certificate Revocation List au format PEM ou DER
+      operationId: downloadCRL
+      parameters:
+        - name: format
+          in: query
+          description: Format de la CRL
+          schema:
+            type: string
+            enum: [pem, der]
+            default: pem
+      responses:
+        '200':
+          description: CRL retournée
+          content:
+            application/x-pem-file:
+              schema:
+                type: string
+                format: binary
+                example: "-----BEGIN X509 CRL-----\n...\n-----END X509 CRL-----\n"
+            application/pkix-crl:
+              schema:
+                type: string
+                format: binary
+        '500':
+          description: Erreur lors de la génération
+
+  /check/{serial_number}:
+    get:
+      tags:
+        - verification
+      summary: Vérifier le statut d'un certificat
+      description: Vérifie si un certificat est révoqué
+      operationId: checkRevocationStatus
+      parameters:
+        - name: serial_number
+          in: path
+          required: true
+          description: Numéro de série du certificat
+          schema:
+            type: string
+          example: "123456789"
+      responses:
+        '200':
+          description: Statut du certificat
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RevocationStatus'
+              examples:
+                valid:
+                  summary: Certificat valide
+                  value:
+                    serial_number: "123456789"
+                    status: "valid"
+                    message: "Certificat non révoqué"
+                revoked:
+                  summary: Certificat révoqué
+                  value:
+                    serial_number: "987654321"
+                    status: "revoked"
+                    reason: "key_compromise"
+                    revocation_date: "2025-12-03T15:30:00+00:00"
+                    common_name: "alice@example.com"
+
+  /revoked:
+    get:
+      tags:
+        - revocation
+      summary: Liste des certificats révoqués
+      description: Retourne la liste complète des certificats révoqués
+      operationId: listRevokedCertificates
+      responses:
+        '200':
+          description: Liste des révocations
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  count:
+                    type: integer
+                    example: 3
+                  revoked_certificates:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/RevokedCertificate'
+
+  /stats:
+    get:
+      tags:
+        - crl
+      summary: Statistiques CRL
+      operationId: getStatistics
+      responses:
+        '200':
+          description: Statistiques du service
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total_revoked:
+                    type: integer
+                  crl_update_number:
+                    type: integer
+                  last_update:
+                    type: string
+                    format: date-time
+                  next_update:
+                    type: string
+                    format: date-time
+                  revocation_reasons:
+                    type: object
+                    additionalProperties:
+                      type: integer
+
+components:
+  schemas:
+    RevocationRequest:
+      type: object
+      required:
+        - serial_number
+        - reason
+      properties:
+        serial_number:
+          type: string
+          description: Numéro de série du certificat à révoquer
+          example: "123456789"
+        reason:
+          type: string
+          enum:
+            - unspecified
+            - key_compromise
+            - ca_compromise
+            - affiliation_changed
+            - superseded
+            - cessation_of_operation
+            - certificate_hold
+            - remove_from_crl
+            - privilege_withdrawn
+          description: Motif de révocation (RFC 5280)
+          example: "key_compromise"
+        common_name:
+          type: string
+          description: Nom commun du certificat (optionnel, pour audit)
+          example: "alice@example.com"
+
+    RevocationStatus:
+      type: object
+      required:
+        - serial_number
+        - status
+      properties:
+        serial_number:
+          type: string
+        status:
+          type: string
+          enum: [valid, revoked]
+        reason:
+          type: string
+          description: Motif de révocation (si révoqué)
+        revocation_date:
+          type: string
+          format: date-time
+          description: Date de révocation (si révoqué)
+        common_name:
+          type: string
+        message:
+          type: string
+
+    RevokedCertificate:
+      type: object
+      properties:
+        serial_number:
+          type: string
+        common_name:
+          type: string
+        reason:
+          type: string
+        revocation_date:
+          type: string
+          format: date-time
