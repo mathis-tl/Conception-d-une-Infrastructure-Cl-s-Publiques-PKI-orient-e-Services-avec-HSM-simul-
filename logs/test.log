@@ -1,9 +1,0 @@
-{"timestamp": "2025-12-03T17:47:44.962768+00:00", "level": "DEBUG", "logger": "test_service", "service": "test_service", "message": "Ceci est un message de debug"}
-{"timestamp": "2025-12-03T17:47:44.962856+00:00", "level": "INFO", "logger": "test_service", "service": "test_service", "message": "Service démarré avec succès"}
-{"timestamp": "2025-12-03T17:47:44.962905+00:00", "level": "WARNING", "logger": "test_service", "service": "test_service", "message": "Attention: limite de ressources atteinte"}
-{"timestamp": "2025-12-03T17:47:44.962948+00:00", "level": "ERROR", "logger": "test_service", "service": "test_service", "message": "Erreur lors de la connexion à la base de données"}
-{"timestamp": "2025-12-03T17:47:44.962999+00:00", "level": "INFO", "logger": "test_service", "service": "test_service", "message": "Requête HTTP reçue", "endpoint": "/api/certificate", "method": "POST", "status_code": 200, "duration_ms": 45.2}
-{"timestamp": "2025-12-03T17:47:44.963047+00:00", "level": "INFO", "logger": "test_service", "service": "test_service", "message": "Traitement de la requête démarré", "correlation_id": "req-abc-123"}
-{"timestamp": "2025-12-03T17:47:44.963087+00:00", "level": "INFO", "logger": "test_service", "service": "test_service", "message": "Validation des données OK", "correlation_id": "req-abc-123"}
-{"timestamp": "2025-12-03T17:47:44.963126+00:00", "level": "INFO", "logger": "test_service", "service": "test_service", "message": "Certificat émis avec succès", "correlation_id": "req-abc-123"}
-{"timestamp": "2025-12-03T17:47:44.963312+00:00", "level": "ERROR", "logger": "test_service", "service": "test_service", "message": "Erreur critique détectée", "correlation_id": "req-abc-123", "exception": {"type": "ZeroDivisionError", "message": "division by zero", "traceback": "Traceback (most recent call last):\n  File \"/Users/mathistelle/Project SW/logging_config.py\", line 223, in <module>\n    1 / 0\nZeroDivisionError: division by zero"}}
